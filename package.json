@@ -1,0 +1,1 @@
+{"name":"guyub","private":true,"type":"module","scripts":{"test":"node --test test/*.test.js","dev":"wrangler dev","deploy":"npm test && wrangler deploy","db:migrate":"wrangler d1 migrations apply guyub --remote","db:export":"wrangler d1 export guyub --remote --output backup-guyub.sql"}}
