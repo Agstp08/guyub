@@ -16,8 +16,10 @@ test("prepay + transitions + pickup code",()=>{assert.equal(needsPrepay(null,100
  assert.equal(needsPrepay({success_count:2,no_show_count:0},1000),false);
  assert.equal(canTransition("selesai","batal"),false);assert.equal(pickupCode(1),"A-01")});
 test("full flow: setup, outlet login, WA verify, order idempotent, stock, no-show release",async()=>{
- const env={DB:fakeD1(),SETUP_TOKEN:"setup-test",WA_PILOT_SIMULATION:"1"};
- let r=await handle(req("/api/setup",{setup_token:"setup-test",center_password:"pusat-kuat"}),env);assert.equal(r.status,200);
+ const env={DB:fakeD1(),WA_PILOT_SIMULATION:"1"};
+ let r=await handle(req("/api/setup",{center_password:"pendek"}),env);assert.equal(r.status,400);
+ r=await handle(req("/api/setup",{center_password:"pusat-kuat"}),env);assert.equal(r.status,200);
+ r=await handle(req("/api/setup",{center_password:"sandi-lain-kuat"}),env);assert.equal(r.status,409);
  r=await handle(req("/api/login/pusat",{password:"pusat-kuat"}),env);const pusat=(await r.json()).token;assert.ok(pusat);
  r=await handle(req("/api/pusat/outlet",{id:6,name:"Outlet Guyub Gunungan",manager:"Bu Sari",phone:"081234567890",pin:"1234"},pusat),env);assert.equal(r.status,200);
  r=await handle(req("/api/login/outlet",{phone:"081234567890",pin:"9999"}),env);assert.equal(r.status,401);
