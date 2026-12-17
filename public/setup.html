@@ -3,10 +3,9 @@
 <style>body{font-family:system-ui,sans-serif;margin:0;background:#f0fdf4;color:#14532d}header{background:#15803d;color:#fff;padding:14px}main{max-width:520px;margin:auto;padding:12px}.card{background:#fff;border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 1px 4px #0002}input{padding:12px;border:1px solid #86efac;border-radius:10px;font-size:16px;width:100%;box-sizing:border-box;margin:6px 0}button{background:#15803d;color:#fff;border:0;border-radius:12px;padding:13px 18px;font-size:16px;width:100%;cursor:pointer}.muted{color:#4d7c0f;font-size:14px}</style></head><body>
 <header><h1>Guyub.</h1><div>Setup satu kali akun Pusat Nyukupi Farms</div></header>
 <main><div class="card" id="box"><h2>Pasang sandi Pusat</h2>
-<p class="muted">Halaman ini hanya bekerja satu kali. Isi sandi Pusat pilihanmu dan setup token dari Rumi. Setelah berhasil, halaman ini menolak dipakai ulang.</p>
+<p class="muted">Halaman ini hanya bekerja satu kali. Cukup isi sandi Pusat pilihanmu. Setelah berhasil, halaman ini terkunci dan menolak dipakai ulang.</p>
 <label>Sandi Pusat baru<input id="pw" type="password" autocomplete="new-password" placeholder="Minimal 8 karakter"></label>
 <label>Ulangi sandi Pusat<input id="pw2" type="password" autocomplete="new-password" placeholder="Sama seperti di atas"></label>
-<label>Setup token<input id="tok" type="password" autocomplete="off" placeholder="Tempel setup token di sini"></label>
 <button id="btn" onclick="go()">Pasang sandi Pusat</button><p id="msg" class="muted"></p></div></main>
 <script>
 async function check(){try{const r=await fetch("/api/setup/status");const d=await r.json();
@@ -16,7 +15,7 @@ async function go(){const msg=document.querySelector("#msg"),pw=document.querySe
  if(pw!==document.querySelector("#pw2").value)return msg.textContent="Ulangan sandi tidak sama.";
  msg.textContent="Memasang…";
  try{const r=await fetch("/api/setup",{method:"POST",headers:{"content-type":"application/json"},
- body:JSON.stringify({setup_token:document.querySelector("#tok").value.trim(),center_password:pw})});
+ body:JSON.stringify({center_password:pw})});
  const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
  document.querySelector("#box").innerHTML="<h2>Berhasil</h2><p>Sandi Pusat terpasang. Sekarang buka Guyub, masuk menu Pusat dengan sandi itu, lalu atur HP dan PIN tiap outlet.</p><p><a href='/'>Buka Guyub</a></p>";
  }catch(e){msg.textContent=e.message;if(/Sudah diatur/.test(e.message))check()}}
