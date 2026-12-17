@@ -56,3 +56,30 @@ test("full flow: setup, outlet login, WA verify, order idempotent, stock, no-sho
  r=await handle(req("/api/pusat/state",null,pusat),env);const st=await r.json();
  assert.equal(JSON.stringify(st).includes("pin_hash"),false);
 });
+test("search + UMKM kirim jauh + resi",async()=>{
+ const env={DB:fakeD1(),WA_PILOT_SIMULATION:"1"};
+ let r=await handle(req("/api/catalog?outlet=6&q=keripik"),env);let d=await r.json();
+ assert.ok(d.umkm.length>=1);assert.ok(d.umkm[0].name.toLowerCase().includes("keripik"));
+ r=await handle(req("/api/catalog?outlet=6&q=bayam"),env);d=await r.json();
+ assert.equal(d.products.length,1);assert.equal(d.products[0].name,"Bayam Hijau");
+ const umkm=d.umkm; // bayam search: no umkm
+ r=await handle(req("/api/catalog?outlet=6"),env);d=await r.json();const kopi=d.umkm.find(p=>p.name.includes("Kopi"));assert.ok(kopi.ready>0);
+ // verify buyer
+ r=await handle(req("/api/wa/start",{phone:"081355501234"}),env);const wa=await r.json();
+ await handle(req("/api/wa/webhook",{from:"081355501234",text:"Verifikasi Guyub "+wa.code,name:"Rantau"}),env);
+ const body={outlet_id:6,mode:"kirim",courier:"pos",shipping_address:"Jl. Merdeka 1 RT01 RW02, Wonogiri, Jawa Tengah 57611",
+  items:[{product_id:kopi.id,qty:2}],buyer_phone:"081355501234",buyer_name:"Rantau",pay_method:"qris",idempotency_key:"ship1"};
+ r=await handle(req("/api/order",{...body,shipping_address:"pendek",idempotency_key:"ship0"}),env);assert.equal(r.status,400);
+ r=await handle(req("/api/order",body),env);d=await r.json();assert.equal(r.status,200);
+ assert.equal(d.shipping.ongkir,12000);assert.equal(d.order.total,kopi.price*2+12000);assert.equal(d.order.ship_status,"menunggu_kirim");
+ const oid=d.order.id;
+ // fresh product cannot ship far
+ r=await handle(req("/api/order",{...body,items:[{product_id:1,qty:1}],idempotency_key:"ship2"}),env);assert.equal(r.status,409);
+ // pusat setup + resi
+ await handle(req("/api/setup",{center_password:"pusat-kuat"}),env);
+ r=await handle(req("/api/login/pusat",{password:"pusat-kuat"}),env);const pusat=(await r.json()).token;
+ r=await handle(req("/api/pusat/kirim",null,pusat),env);d=await r.json();assert.equal(d.orders.length,1);
+ r=await handle(req("/api/pusat/kirim/status",{order_id:oid,ship_status:"dikirim"},pusat),env);assert.equal(r.status,400);
+ r=await handle(req("/api/pusat/kirim/status",{order_id:oid,ship_status:"dikirim",tracking_no:"POS123"},pusat),env);d=await r.json();
+ assert.equal(d.status,"dikirim");assert.equal(d.tracking_no,"POS123");
+});
