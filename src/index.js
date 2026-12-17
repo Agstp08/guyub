@@ -168,9 +168,13 @@ export async function handle(req, env) {
     if (await sha(salt + body.password) !== hash) return err("Kata sandi salah",401);
     return json({ token: await makeSession(db,"pusat") });
   }
+  if (path === "/api/setup/status" && req.method === "GET") {
+    return json({ configured: !!(await q(db,"SELECT value FROM settings WHERE key='center_hash'").first()) });
+  }
   if (path === "/api/setup" && req.method === "POST") { // one-time, guarded by SETUP_TOKEN secret
     if (!env.SETUP_TOKEN || body.setup_token !== env.SETUP_TOKEN) return err("Setup token salah",401);
     if ((await q(db,"SELECT value FROM settings WHERE key='center_hash'").first())) return err("Sudah diatur",409);
+    if (!body.center_password || String(body.center_password).length < 8) return err("Sandi Pusat minimal 8 karakter");
     const salt = rnd(8);
     await q(db,"INSERT INTO settings(key,value) VALUES('center_hash',?)",salt+":"+await sha(salt+body.center_password)).run();
     return json({ ok: true, note: "Login Pusat, lalu atur HP+PIN tiap outlet. PIN tidak pernah ditampilkan." });
