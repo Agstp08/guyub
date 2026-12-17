@@ -1,4 +1,4 @@
-import { DUSUN, ongkirFor, splitMoney, needsPrepay, isBlocked, afterNoShow, canTransition, pickupCode, wibDate, pickupDeadline, validPhone, normPhone } from "./core.js";
+import { DUSUN, ongkirFor, splitMoney, needsPrepay, isBlocked, afterNoShow, canTransition, pickupCode, wibDate, pickupDeadline, validPhone, normPhone, COURIERS, shipCost } from "./core.js";
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
 const err = (m, s = 400) => json({ error: m }, s);
 async function sha(s) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join(""); }
@@ -68,14 +68,40 @@ async function expireOrders(db) {
     if (o.buyer_phone) { const b = await q(db,"SELECT * FROM buyers WHERE phone=?",o.buyer_phone).first();
       if (b) { const u = afterNoShow(b); await q(db,"UPDATE buyers SET no_show_count=?,blocked_until=? WHERE phone=?",u.no_show_count,u.blocked_until,o.buyer_phone).run(); } } }
 }
+const schemaReady=new WeakSet();
+async function ensureSchema(db){
+  if(schemaReady.has(db)) return;
+  const cols=async t=>(await q(db,`PRAGMA table_info(${t})`).all()).results.map(r=>r.name);
+  const pc=await cols("products"), oc=await cols("orders");
+  const stmts=[];
+  if(!pc.includes("ship_far")) stmts.push(q(db,"ALTER TABLE products ADD COLUMN ship_far INTEGER DEFAULT 0"));
+  if(!pc.includes("weight_gram")) stmts.push(q(db,"ALTER TABLE products ADD COLUMN weight_gram INTEGER DEFAULT 500"));
+  for(const [c,t] of [["courier","TEXT DEFAULT ''"],["shipping_address","TEXT DEFAULT ''"],["tracking_no","TEXT DEFAULT ''"],["ship_status","TEXT DEFAULT ''"]])
+    if(!oc.includes(c)) stmts.push(q(db,`ALTER TABLE orders ADD COLUMN ${c} ${t}`));
+  if(stmts.length) await db.batch(stmts);
+  const umkm=[["Keripik Singkong UMKM",10000,"bungkus 250 g","Olahan singkong warga Gunungan, tahan kirim jauh, renyah gurih. Data contoh pilot.","🥔",250],
+   ["Sambal Kemasan UMKM",25000,"botol 200 g","Sambal cabai kemasan segel, tahan kirim pos/jasa kirim. Data contoh pilot.","🌶️",300],
+   ["Kopi Bubuk Wonogiri UMKM",45000,"pouch 200 g","Kopi bubuk sangrai kemasan pouch, siap kirim luar daerah. Data contoh pilot.","☕",250],
+   ["Gula Aren Cetak UMKM",30000,"500 g","Gula aren cetak padat, awet dan aman dikirim jauh. Data contoh pilot.","🍯",550]];
+  for(const [name,price,unit,description,emoji,weight] of umkm){
+    const ex=await q(db,"SELECT id FROM products WHERE name=?",name).first();
+    if(!ex){ const ins=await q(db,"INSERT INTO products(name,price,unit,description,emoji,category,ship_far,weight_gram) VALUES(?,?,?,?,?,'UMKM Kirim Jauh',1,?)",name,price,unit,description,emoji,weight).run();
+      await q(db,"INSERT INTO center_stock(product_id,qty) VALUES(?,30) ON CONFLICT(product_id) DO NOTHING",ins.meta.last_row_id).run(); }
+  }
+  schemaReady.add(db);
+}
 export async function handle(req, env) {
   const db = env.DB, url = new URL(req.url), path = url.pathname;
+  if (path === "/outlet" || path === "/pusat") {
+    if (!env.ASSETS) return err("not found",404);
+    return env.ASSETS.fetch(new Request(new URL("/index.html", url), req));
+  }
   if (path === "/setup" || path === "/setup.html") {
     if (!env.ASSETS) return err("not found",404);
     return env.ASSETS.fetch(new Request(new URL("/setup.html", url), req));
   }
   if (!path.startsWith("/api/")) return env.ASSETS ? env.ASSETS.fetch(req) : err("not found",404);
-  await seed(db); await expireOrders(db);
+  await seed(db); await ensureSchema(db); await expireOrders(db);
   const body = req.method === "POST" ? await req.json().catch(()=>({})) : {};
   const ses = await session(db, req);
   try {
@@ -86,11 +112,16 @@ export async function handle(req, env) {
     return json({ outlets, slides, waNumber: wa?.value ?? "", sample: true,
       branding: "Guyub warung sayur dan olahan hasil pertanian dan peternakan Nyukupi Farms" });
   }
-  if (path === "/api/catalog") { // buyer: outlet stock only, center hidden
-    const oid = +url.searchParams.get("outlet");
+  if (path === "/api/catalog") { // buyer: outlet stock only; UMKM shelf uses center stock for far shipping
+    const oid = +url.searchParams.get("outlet"), needle = (url.searchParams.get("q")||"").trim();
+    const like = `%${needle}%`;
     const rows = (await q(db,`SELECT p.*, COALESCE(SUM(s.qty),0) ready FROM products p
-      LEFT JOIN outlet_stock s ON s.product_id=p.id AND s.outlet_id=? WHERE p.active=1 GROUP BY p.id ORDER BY p.id`,oid).all()).results;
-    return json({ products: rows });
+      LEFT JOIN outlet_stock s ON s.product_id=p.id AND s.outlet_id=? WHERE p.active=1 AND COALESCE(p.ship_far,0)=0
+      AND (?='' OR p.name LIKE ? OR p.description LIKE ? OR p.category LIKE ?) GROUP BY p.id ORDER BY p.id`,oid,needle,like,like,like).all()).results;
+    const umkm = (await q(db,`SELECT p.*, COALESCE(c.qty,0) ready FROM products p
+      LEFT JOIN center_stock c ON c.product_id=p.id WHERE p.active=1 AND p.ship_far=1
+      AND (?='' OR p.name LIKE ? OR p.description LIKE ? OR p.category LIKE ?) ORDER BY p.id`,needle,like,like,like).all()).results;
+    return json({ products: rows, umkm, couriers: COURIERS });
   }
   if (path === "/api/wa/start" && req.method === "POST") {
     if (!validPhone(body.phone)) return err("Nomor HP tidak valid");
@@ -129,6 +160,32 @@ export async function handle(req, env) {
     if (mode !== "kasir") {
       if (!buyer?.verified) return err("Verifikasi WhatsApp dulu sebelum pesan online",403);
       if (isBlocked(buyer, now())) return err("Akun diblokir sementara karena 3x tidak diambil",403);
+    }
+    if (mode === "kirim") { // UMKM far shipping via Pos/courier, center stock, prepaid, address required
+      const courier = body.courier || "", address = String(body.shipping_address||"").trim();
+      if (!COURIERS[courier]) return err("Pilih jasa kirim: Pos, JNE, J&T, atau SiCepat");
+      if (address.length < 15) return err("Alamat penerima lengkap wajib untuk kirim jauh");
+      if (pay_method === "tunai") return err("Kirim jauh wajib bayar di muka transfer/QRIS",402);
+      const lines=[]; let grams=0;
+      for (const it of items) { const p=await q(db,"SELECT p.*,COALESCE(c.qty,0) ready FROM products p LEFT JOIN center_stock c ON c.product_id=p.id WHERE p.id=? AND p.active=1",it.product_id).first();
+        if(!p || !p.ship_far) return err("Hanya produk rak UMKM Kirim Jauh yang bisa dikirim ekspedisi",409);
+        if(!(it.qty>0) || p.ready < it.qty) return err("Stok UMKM tidak cukup",409);
+        grams += (p.weight_gram||500)*it.qty;
+        lines.push({product_id:p.id,name:p.name,price:p.price,qty:+it.qty,owner_type:"pusat",owner_name:""}); }
+      const subtotal=lines.reduce((a,l)=>a+l.price*l.qty,0), ongkir=shipCost(courier,grams), total=subtotal+ongkir;
+      const stmts=lines.map(l=>q(db,"UPDATE center_stock SET qty=qty-? WHERE product_id=? AND qty>=?",l.qty,l.product_id,l.qty));
+      const res=await db.batch(stmts);
+      if(res.some(r=>(r.meta?.changes??0)===0)){ const back=lines.filter((l,i)=>(res[i].meta?.changes??0)>0).map(l=>q(db,"UPDATE center_stock SET qty=qty+? WHERE product_id=?",l.qty,l.product_id)); if(back.length)await db.batch(back); return err("Stok berubah, coba lagi",409); }
+      const split=splitMoney(lines,0), date=wibDate();
+      const ins=await q(db,`INSERT INTO orders(idempotency_key,outlet_id,buyer_phone,buyer_name,recipient_name,mode,status,pickup_code,pickup_date,deadline,subtotal,ongkir,total,fee_outlet,hak_titipan,setoran_pusat,pay_method,prepaid,paid,cash_received,change_amount,created_at,courier,shipping_address,ship_status)
+        VALUES(?,?,?,?,?,'antar','baru','',?,'',?,?,?,0,0,?,?,1,0,0,0,?,?,?,'menunggu_kirim')`,
+        idempotency_key,outlet_id||6,phone,buyer_name,recipient_name||buyer_name,date,subtotal,ongkir,total,split.setoranPusat,pay_method,now(),courier,address).run();
+      const oid2=ins.meta.last_row_id;
+      const st=lines.map(l=>q(db,"INSERT INTO order_items(order_id,product_id,name,price,qty,owner_type,owner_name) VALUES(?,?,?,?,?,?,?)",oid2,l.product_id,l.name,l.price,l.qty,l.owner_type,l.owner_name));
+      lines.forEach(l=>st.push(q(db,"INSERT INTO stock_movements(kind,outlet_id,product_id,qty,note,created_at) VALUES('kirim_jauh',?,?,?,?,?)",outlet_id||6,l.product_id,-l.qty,`order ${oid2} ${courier}`,now())));
+      await db.batch(st);
+      const order=await q(db,"SELECT * FROM orders WHERE id=?",oid2).first();
+      return json({order,items:lines,shipping:{courier,label:COURIERS[courier].label,grams,ongkir,note:"Ongkir perkiraan per kg, dikonfirmasi admin via WhatsApp sebelum kirim."}});
     }
     // resolve stock rows (center goods first, then consignment), validate all before writing
     const lines = [];
@@ -230,6 +287,20 @@ export async function handle(req, env) {
   // ---- pusat ----
   const needPusat = () => ses?.role === "pusat";
   if (path.startsWith("/api/pusat/") && !needPusat()) return err("Login Pusat dulu",401);
+  if (path === "/api/pusat/kirim") {
+    const orders=(await q(db,"SELECT * FROM orders WHERE courier<>'' ORDER BY id DESC LIMIT 100").all()).results;
+    return json({orders});
+  }
+  if (path === "/api/pusat/kirim/status" && req.method === "POST") {
+    const o=await q(db,"SELECT * FROM orders WHERE id=? AND courier<>''",body.order_id).first(); if(!o) return err("Order kirim tidak ditemukan",404);
+    const shipStatus=body.ship_status||o.ship_status, tracking=body.tracking_no??o.tracking_no;
+    let status=o.status;
+    if(shipStatus==="dikirim"){ if(!tracking) return err("Nomor resi wajib saat dikirim"); status="dikirim"; }
+    if(shipStatus==="selesai") status="selesai";
+    if(shipStatus==="disiapkan") status="disiapkan";
+    await q(db,"UPDATE orders SET status=?,ship_status=?,tracking_no=?,paid=CASE WHEN ?='selesai' THEN 1 ELSE paid END WHERE id=?",status,shipStatus,tracking,shipStatus,o.id).run();
+    return json({ok:true,status,ship_status:shipStatus,tracking_no:tracking});
+  }
   if (path === "/api/pusat/state") {
     const outlets = (await q(db,"SELECT id,dusun,name,manager,phone FROM outlets ORDER BY id").all()).results;
     const products = (await q(db,"SELECT p.*,COALESCE(c.qty,0) center_qty FROM products p LEFT JOIN center_stock c ON c.product_id=p.id ORDER BY p.id").all()).results;
@@ -240,7 +311,8 @@ export async function handle(req, env) {
     const problems = (await q(db,"SELECT * FROM orders WHERE status='tidak_diambil' ORDER BY id DESC LIMIT 50").all()).results;
     const perOutlet = (await q(db,`SELECT o.dusun,o.name,COUNT(ord.id) orders,COALESCE(SUM(ord.total),0) omzet
       FROM outlets o LEFT JOIN orders ord ON ord.outlet_id=o.id AND ord.status='selesai' GROUP BY o.id ORDER BY o.id`).all()).results;
-    return json({ outlets, products, slides, waNumber: wa, report, problems, perOutlet });
+    const kirim=(await q(db,"SELECT * FROM orders WHERE courier<>\'\' ORDER BY id DESC LIMIT 50").all()).results;
+    return json({ outlets, products, slides, waNumber: wa, report, problems, perOutlet, kirim });
   }
   if (path === "/api/pusat/outlet" && req.method === "POST") {
     const o = await q(db,"SELECT * FROM outlets WHERE id=?",body.id).first(); if (!o) return err("Outlet tidak ada",404);
