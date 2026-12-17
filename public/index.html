@@ -11,36 +11,63 @@ nav{display:flex;gap:8px;margin:10px 0}nav button{flex:1}.muted{color:#4d7c0f;fo
 .row{display:flex;gap:8px;align-items:center;justify-content:space-between}</style></head><body>
 <header><h1>Guyub.</h1><div class="tag">Guyub warung sayur dan olahan hasil pertanian dan peternakan Nyukupi Farms</div>
 <button id="install" class="ghost" hidden>📲 Pasang aplikasi Guyub</button></header>
-<main><nav><button data-role="pembeli">🧺 Pembeli</button><button data-role="outlet" class="ghost">🏪 Outlet</button><button data-role="pusat" class="ghost">🌱 Pusat</button></nav>
+<main><nav id="nav" hidden><button data-role="pembeli">🧺 Pembeli</button><button data-role="outlet" class="ghost">🏪 Outlet</button><button data-role="pusat" class="ghost">🌱 Pusat</button></nav>
 <div id="app">Memuat…</div></main>
 <script>
 const $=s=>document.querySelector(s), rp=n=>"Rp"+Number(n).toLocaleString("id-ID");
-let S={role:"pembeli",outlet:6,cart:{},products:[],slides:[],slide:0,token:localStorage.guyubToken||"",outletToken:localStorage.guyubOutlet||""};
+let S={role:location.pathname==="/outlet"?"outlet":location.pathname==="/pusat"?"pusat":"pembeli",q:"",umkm:[],couriers:{},shipCart:{},,outlet:6,cart:{},products:[],slides:[],slide:0,token:localStorage.guyubToken||"",outletToken:localStorage.guyubOutlet||""};
 const api=async(p,o={})=>{const r=await fetch(p,{headers:{"content-type":"application/json",authorization:"Bearer "+(o.token??"")},...o,body:o.body?JSON.stringify(o.body):undefined});const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d};
 async function boot(){const d=await api("/api/state");S.outlets=d.outlets;S.slides=d.slides;S.wa=d.waNumber;render()}
 function slideHtml(){const s=S.slides[S.slide%S.slides.length];if(!s)return"";return`<div class="slide" style="background:${s.color}">
 <div class="badge">${s.label}</div><h2>${s.emoji} ${s.title}</h2><p>${s.body}</p><span class="badge">Data contoh pilot</span></div>
 <div class="dots">${S.slides.map((_,i)=>`<button class="ghost" onclick="S.slide=${i};render()">${i===S.slide?"●":"○"}</button>`).join("")}</div>`}
 setInterval(()=>{if(S.role==="pembeli"&&S.slides.length){S.slide=(S.slide+1)%S.slides.length;const el=$("#slides");if(el)el.innerHTML=slideHtml()}},4500);
-async function render(){document.querySelectorAll("nav button").forEach(b=>b.className=b.dataset.role===S.role?"":"ghost");
+async function render(){$("#nav").hidden=true; // no role tabs anywhere; /outlet and /pusat are hidden linksdocument.querySelectorAll("nav button").forEach(b=>b.className=b.dataset.role===S.role?"":"ghost");
  if(S.role==="pembeli")return buyer(); if(S.role==="outlet")return outlet(); return pusat()}
-async function buyer(){const d=await api("/api/catalog?outlet="+S.outlet);S.products=d.products;
+async function buyer(){const d=await api("/api/catalog?outlet="+S.outlet+"&q="+encodeURIComponent(S.q));S.products=d.products;S.umkm=d.umkm||[];S.couriers=d.couriers||{};
  $("#app").innerHTML=`<div id="slides">${slideHtml()}</div>
  <div class="card"><b>Outlet dusun tujuan</b><select onchange="S.outlet=+this.value;S.cart={};render()">
  ${S.outlets.map(o=>`<option value="${o.id}" ${o.id===S.outlet?"selected":""}>${o.name} · Dusun ${o.dusun}</option>`).join("")}</select>
- <div class="muted">Dipanen sore, diantar malam, pagi sudah ready di outlet dusun ini. Ambil/antar 07.00–17.00.</div></div>
+ <div class="muted">Dipanen sore, diantar malam, pagi sudah ready di outlet dusun ini. Ambil/antar 07.00–17.00.</div>
+ <input id="search" placeholder="🔎 Cari produk… mis. bayam, telur, keripik" value="${S.q}" oninput="S.q=this.value;clearTimeout(window._st);window._st=setTimeout(()=>{render().then(()=>{const e=document.getElementById('search');e.focus();e.setSelectionRange(e.value.length,e.value.length)})},350)">
+ ${S.q?`<div class="muted">Hasil pencarian “${S.q}”: ${S.products.length} produk outlet, ${S.umkm.length} produk UMKM kirim jauh. <button class="ghost" onclick="S.q='';render()">Hapus pencarian</button></div>`:""}</div>
  <div class="grid">${S.products.map(p=>`<div class="card"><div style="font-size:40px">${p.emoji}</div><b>${p.name}</b>
  <div class="muted">${p.description}</div><div class="price">${rp(p.price)} <small>/ ${p.unit}</small></div>
  <div>${p.ready>0?`Ready ${p.ready} di outlet ini`:"Habis di outlet ini"}</div>
  <div class="row"><button class="ghost" onclick="chg(${p.id},-1)">−</button><b>${S.cart[p.id]||0}</b>
  <button onclick="chg(${p.id},1)" ${p.ready?"":"disabled"}>+ Keranjang</button></div></div>`).join("")}</div>
+ <div class="card"><h3>📦 Rak UMKM Kirim Jauh</h3>
+ <div class="muted">Produk UMKM tahan kirim untuk pembeli luar daerah, dikirim via Pos / jasa kirim. Ongkir perkiraan per kg, dikonfirmasi admin via WhatsApp sebelum kirim. <span class="badge">Data contoh pilot</span></div>
+ <div class="grid">${S.umkm.map(p=>`<div class="card"><div style="font-size:40px">${p.emoji}</div><b>${p.name}</b>
+ <div class="muted">${p.description}</div><div class="price">${rp(p.price)} <small>/ ${p.unit}</small></div>
+ <div>${p.ready>0?`Ready ${p.ready} · berat ±${p.weight_gram} g`:"Habis"}</div>
+ <div class="row"><button class="ghost" onclick="chgShip(${p.id},-1)">−</button><b>${S.shipCart[p.id]||0}</b>
+ <button onclick="chgShip(${p.id},1)" ${p.ready?"":"disabled"}>+ Keranjang kirim</button></div></div>`).join("")||"Tidak ada produk UMKM cocok pencarian."}</div>
+ <div id="shipcart"></div>
+ <input id="sname" placeholder="Nama penerima kirim jauh"><input id="sphone" placeholder="Nomor HP WhatsApp penerima">
+ <textarea id="saddr" placeholder="Alamat lengkap penerima: jalan, RT/RW, desa, kecamatan, kabupaten, provinsi, kode pos"></textarea>
+ <select id="courier">${Object.entries(S.couriers).map(([k,c])=>`<option value="${k}">${c.label} · perkiraan ${rp(c.perKg)}/kg</option>`).join("")}</select>
+ <div class="muted">Bayar di muka transfer/QRIS. Status kirim: menunggu kirim → disiapkan → dikirim + nomor resi → selesai.</div>
+ <button onclick="checkoutShip()">Pesan kirim jauh</button><div id="smsg" class="muted"></div></div>
  <div class="card"><h3>Keranjangmu (pribadi)</h3><div id="cart"></div>
  <input id="bname" placeholder="Nama pembeli"><input id="bphone" placeholder="Nomor HP WhatsApp">
  <input id="rname" placeholder="Nama penerima (bila belanjakan saudara)">
  <select id="mode"><option value="ambil">Ambil di outlet</option><option value="antar">Diantar outlet (gratis ≥ Rp50.000)</option></select>
  <select id="pay"><option value="tunai">Bayar di tempat</option><option value="qris">Bayar di muka QRIS/transfer</option></select>
  <button onclick="verifyWA()">Verifikasi via WhatsApp</button> <button onclick="checkout()">Pesan sekarang</button>
- <div id="msg" class="muted"></div></div>`;cartHtml()}
+ <div id="msg" class="muted"></div></div>`;cartHtml();shipCartHtml()}
+function chgShip(id,d){const p=S.umkm.find(x=>x.id===id);S.shipCart[id]=Math.max(0,Math.min(p.ready,(S.shipCart[id]||0)+d));render()}
+function shipCartHtml(){const el=document.getElementById("shipcart");if(!el)return;const items=Object.entries(S.shipCart).filter(([,q])=>q);
+ const sub=items.reduce((a,[id,q])=>a+S.umkm.find(p=>p.id==id).price*q,0);
+ const grams=items.reduce((a,[id,q])=>a+(S.umkm.find(p=>p.id==id).weight_gram||500)*q,0);
+ const c=S.couriers[document.getElementById("courier")?.value||"pos"];const ong=c?c.perKg*Math.max(1,Math.ceil(grams/1000)):0;
+ el.innerHTML=items.length?items.map(([id,q])=>{const p=S.umkm.find(x=>x.id==id);return`<div class="row"><span>${p.name} × ${q}</span><b>${rp(p.price*q)}</b></div>`}).join("")
+ +`<hr><div class="row"><span>Subtotal · berat ±${grams} g</span><b>${rp(sub)}</b></div><div class="row"><span>Ongkir perkiraan</span><b>${rp(ong)}</b></div><div class="row"><span>Total perkiraan</span><b>${rp(sub+ong)}</b></div>`:"Keranjang kirim jauh masih kosong."}
+async function checkoutShip(){try{const items=Object.entries(S.shipCart).filter(([,q])=>q).map(([id,q])=>({product_id:+id,qty:q}));
+ const d=await api("/api/order",{method:"POST",body:{outlet_id:S.outlet,items,mode:"kirim",courier:$("#courier").value,shipping_address:$("#saddr").value,
+ buyer_phone:$("#sphone").value,buyer_name:$("#sname").value,recipient_name:$("#sname").value,pay_method:"qris",idempotency_key:crypto.randomUUID()}});
+ $("#smsg").innerHTML=`<b>Order kirim jauh #${d.order.id}</b> via ${d.shipping.label}. Total ${rp(d.order.total)} (ongkir perkiraan ${rp(d.shipping.ongkir)}).
+ Status: menunggu kirim. Admin konfirmasi ongkir final via WhatsApp ${S.wa}.`;S.shipCart={}}catch(e){$("#smsg").textContent=e.message}}
 function chg(id,d){const p=S.products.find(x=>x.id===id);S.cart[id]=Math.max(0,Math.min(p.ready,(S.cart[id]||0)+d));render()}
 function cartHtml(){const items=Object.entries(S.cart).filter(([,q])=>q);const sub=items.reduce((a,[id,q])=>a+S.products.find(p=>p.id==id).price*q,0);
  $("#cart").innerHTML=items.length?items.map(([id,q])=>{const p=S.products.find(x=>x.id==id);return`<div class="row"><span>${p.name} × ${q}</span><b>${rp(p.price*q)}</b></div>`}).join("")+`<hr><div class="row"><span>Subtotal</span><b>${rp(sub)}</b></div>`:"Masih kosong. Sayur sore ini menunggu di outlet dusunmu."}
@@ -91,6 +118,10 @@ async function pusat(){if(!S.token){$("#app").innerHTML=`<div class="card"><h3>L
  <button class="ghost" onclick="localStorage.removeItem('guyubToken');S.token='';render()">Keluar</button>
  <div>${d.perOutlet.map(o=>`<div class="row"><span>${o.name} (${o.dusun})</span><span>${o.orders} order · ${rp(o.omzet)}</span></div>`).join("")}</div>
  <h4>Order bermasalah (tidak diambil)</h4>${d.problems.map(o=>`<div>${o.pickup_code} ${o.recipient_name} ${o.buyer_phone}</div>`).join("")||"Tidak ada."}</div>
+ <div class="card"><h3>📦 Order UMKM Kirim Jauh</h3>${(d.kirim||[]).map(o=>`<div class="row"><span><b>#${o.id}</b> ${o.recipient_name} · ${o.courier} · ${o.ship_status||o.status}${o.tracking_no?" · resi "+o.tracking_no:""} · ${rp(o.total)}<br><small>${o.shipping_address||""}</small></span>
+ <span><button class="ghost" onclick="shipStatus(${o.id},'disiapkan')">Disiapkan</button>
+ <button class="ghost" onclick="shipStatus(${o.id},'dikirim')">Dikirim + resi</button>
+ <button class="ghost" onclick="shipStatus(${o.id},'selesai')">Selesai</button></span></div>`).join("")||"Belum ada order kirim jauh."}</div>
  <div class="card"><h3>Panen sore & kirim malam</h3><select id="pprod">${d.products.map(p=>`<option value="${p.id}">${p.name} · stok pusat ${p.center_qty} · ${rp(p.price)}</option>`).join("")}</select>
  <input id="pqty" type="number" value="10"><button onclick="panen()">Input panen sore</button>
  <select id="pout">${d.outlets.map(o=>`<option value="${o.id}">${o.name}</option>`).join("")}</select>
@@ -104,6 +135,8 @@ async function pusat(){if(!S.token){$("#app").innerHTML=`<div class="card"><h3>L
  catch(e){$("#app").innerHTML=`<div class="card">${e.message}</div>`}}
 async function loginPusat(){try{const d=await api("/api/login/pusat",{method:"POST",body:{password:$("#ppass").value}});
  S.token=d.token;localStorage.guyubToken=d.token;render()}catch(e){$("#msg").textContent=e.message}}
+async function shipStatus(id,st){const tracking_no=st==="dikirim"?prompt("Nomor resi",""):undefined;
+ try{await api("/api/pusat/kirim/status",{method:"POST",token:S.token,body:{order_id:id,ship_status:st,tracking_no}});render()}catch(e){alert(e.message)}}
 async function panen(){await api("/api/pusat/panen",{method:"POST",token:S.token,body:{product_id:+$("#pprod").value,qty:+$("#pqty").value}});render()}
 async function kirim(){try{await api("/api/pusat/kirim-malam",{method:"POST",token:S.token,body:{product_id:+$("#pprod").value,outlet_id:+$("#pout").value,qty:+$("#pqty").value}});render()}catch(e){$("#msg").textContent=e.message}}
 async function editOutlet(id){const o=S.pusat.outlets.find(x=>x.id===id);const name=prompt("Nama outlet",o.name),manager=prompt("Penanggung jawab",o.manager||""),
