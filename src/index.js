@@ -90,17 +90,22 @@ async function ensureSchema(db){
   }
   schemaReady.add(db);
 }
+async function asset(env, req, target) {
+  if (!env.ASSETS) return err("not found",404);
+  const r = await env.ASSETS.fetch(target ? new Request(target, req) : req);
+  const p = new URL(target || req.url).pathname;
+  if (p.endsWith(".html") || p === "/" || p === "/sw.js") {
+    const h = new Headers(r.headers);
+    h.set("cache-control", "no-cache, must-revalidate");
+    return new Response(r.body, { status: r.status, headers: h });
+  }
+  return r;
+}
 export async function handle(req, env) {
   const db = env.DB, url = new URL(req.url), path = url.pathname;
-  if (path === "/outlet" || path === "/pusat") {
-    if (!env.ASSETS) return err("not found",404);
-    return env.ASSETS.fetch(new Request(new URL("/index.html", url), req));
-  }
-  if (path === "/setup" || path === "/setup.html") {
-    if (!env.ASSETS) return err("not found",404);
-    return env.ASSETS.fetch(new Request(new URL("/setup.html", url), req));
-  }
-  if (!path.startsWith("/api/")) return env.ASSETS ? env.ASSETS.fetch(req) : err("not found",404);
+  if (path === "/outlet" || path === "/pusat") return asset(env, req, new URL("/index.html", url));
+  if (path === "/setup" || path === "/setup.html") return asset(env, req, new URL("/setup.html", url));
+  if (!path.startsWith("/api/")) return asset(env, req);
   await seed(db); await ensureSchema(db); await expireOrders(db);
   const body = req.method === "POST" ? await req.json().catch(()=>({})) : {};
   const ses = await session(db, req);
