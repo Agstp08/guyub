@@ -63,6 +63,10 @@ async function expireOrders(db) {
 }
 export async function handle(req, env) {
   const db = env.DB, url = new URL(req.url), path = url.pathname;
+  if (path === "/setup" || path === "/setup.html") {
+    if (!env.ASSETS) return err("not found",404);
+    return env.ASSETS.fetch(new Request(new URL("/setup.html", url), req));
+  }
   if (!path.startsWith("/api/")) return env.ASSETS ? env.ASSETS.fetch(req) : err("not found",404);
   await seed(db); await expireOrders(db);
   const body = req.method === "POST" ? await req.json().catch(()=>({})) : {};
