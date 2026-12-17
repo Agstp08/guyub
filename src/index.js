@@ -4,6 +4,13 @@ const err = (m, s = 400) => json({ error: m }, s);
 async function sha(s) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join(""); }
 const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(x => x.toString(16).padStart(2, "0")).join("");
 const now = () => new Date().toISOString();
+const setupAttempts = new Map(); // per-isolate throttle for one-time setup
+function setupRateLimited(req) {
+  const ip = req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "unknown";
+  const t = Date.now(), hits = (setupAttempts.get(ip) || []).filter(x => t - x < 10 * 60e3);
+  hits.push(t); setupAttempts.set(ip, hits);
+  return hits.length > 5;
+}
 const q = (db, sql, ...a) => db.prepare(sql).bind(...a);
 async function seed(db) {
   const c = await q(db, "SELECT COUNT(*) n FROM outlets").first();
@@ -175,12 +182,13 @@ export async function handle(req, env) {
   if (path === "/api/setup/status" && req.method === "GET") {
     return json({ configured: !!(await q(db,"SELECT value FROM settings WHERE key='center_hash'").first()) });
   }
-  if (path === "/api/setup" && req.method === "POST") { // one-time, guarded by SETUP_TOKEN secret
-    if (!env.SETUP_TOKEN || body.setup_token !== env.SETUP_TOKEN) return err("Setup token salah",401);
+  if (path === "/api/setup" && req.method === "POST") { // one-time: first password wins, then locked forever
+    if (setupRateLimited(req)) return err("Terlalu banyak percobaan, coba lagi nanti",429);
     if ((await q(db,"SELECT value FROM settings WHERE key='center_hash'").first())) return err("Sudah diatur",409);
     if (!body.center_password || String(body.center_password).length < 8) return err("Sandi Pusat minimal 8 karakter");
     const salt = rnd(8);
-    await q(db,"INSERT INTO settings(key,value) VALUES('center_hash',?)",salt+":"+await sha(salt+body.center_password)).run();
+    const ins = await q(db,"INSERT INTO settings(key,value) VALUES('center_hash',?) ON CONFLICT(key) DO NOTHING",salt+":"+await sha(salt+body.center_password)).run();
+    if (!(ins.meta?.changes)) return err("Sudah diatur",409);
     return json({ ok: true, note: "Login Pusat, lalu atur HP+PIN tiap outlet. PIN tidak pernah ditampilkan." });
   }
   const needOutlet = () => ses?.role === "outlet" || ses?.role === "pusat";
