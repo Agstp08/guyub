@@ -11,18 +11,17 @@ nav{display:flex;gap:8px;margin:10px 0}nav button{flex:1}.muted{color:#4d7c0f;fo
 .row{display:flex;gap:8px;align-items:center;justify-content:space-between}</style></head><body>
 <header><h1>Guyub.</h1><div class="tag">Guyub warung sayur dan olahan hasil pertanian dan peternakan Nyukupi Farms</div>
 <button id="install" class="ghost" hidden>📲 Pasang aplikasi Guyub</button></header>
-<main><nav id="nav" hidden><button data-role="pembeli">🧺 Pembeli</button><button data-role="outlet" class="ghost">🏪 Outlet</button><button data-role="pusat" class="ghost">🌱 Pusat</button></nav>
-<div id="app">Memuat…</div></main>
+<main><div id="app">Memuat…</div></main>
 <script>
 const $=s=>document.querySelector(s), rp=n=>"Rp"+Number(n).toLocaleString("id-ID");
-let S={role:location.pathname==="/outlet"?"outlet":location.pathname==="/pusat"?"pusat":"pembeli",q:"",umkm:[],couriers:{},shipCart:{},,outlet:6,cart:{},products:[],slides:[],slide:0,token:localStorage.guyubToken||"",outletToken:localStorage.guyubOutlet||""};
+let S={role:location.pathname==="/outlet"?"outlet":location.pathname==="/pusat"?"pusat":"pembeli",q:"",umkm:[],couriers:{},shipCart:{},outlet:6,cart:{},products:[],slides:[],slide:0,token:localStorage.guyubToken||"",outletToken:localStorage.guyubOutlet||""};
 const api=async(p,o={})=>{const r=await fetch(p,{headers:{"content-type":"application/json",authorization:"Bearer "+(o.token??"")},...o,body:o.body?JSON.stringify(o.body):undefined});const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d};
 async function boot(){const d=await api("/api/state");S.outlets=d.outlets;S.slides=d.slides;S.wa=d.waNumber;render()}
 function slideHtml(){const s=S.slides[S.slide%S.slides.length];if(!s)return"";return`<div class="slide" style="background:${s.color}">
 <div class="badge">${s.label}</div><h2>${s.emoji} ${s.title}</h2><p>${s.body}</p><span class="badge">Data contoh pilot</span></div>
 <div class="dots">${S.slides.map((_,i)=>`<button class="ghost" onclick="S.slide=${i};render()">${i===S.slide?"●":"○"}</button>`).join("")}</div>`}
 setInterval(()=>{if(S.role==="pembeli"&&S.slides.length){S.slide=(S.slide+1)%S.slides.length;const el=$("#slides");if(el)el.innerHTML=slideHtml()}},4500);
-async function render(){$("#nav").hidden=true; // no role tabs anywhere; /outlet and /pusat are hidden linksdocument.querySelectorAll("nav button").forEach(b=>b.className=b.dataset.role===S.role?"":"ghost");
+async function render(){
  if(S.role==="pembeli")return buyer(); if(S.role==="outlet")return outlet(); return pusat()}
 async function buyer(){const d=await api("/api/catalog?outlet="+S.outlet+"&q="+encodeURIComponent(S.q));S.products=d.products;S.umkm=d.umkm||[];S.couriers=d.couriers||{};
  $("#app").innerHTML=`<div id="slides">${slideHtml()}</div>
@@ -148,6 +147,6 @@ async function saveWA(){await api("/api/pusat/wa",{method:"POST",token:S.token,b
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{S.role=b.dataset.role;render()});
 let deferred;addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferred=e;$("#install").hidden=false});
 $("#install").onclick=async()=>{if(deferred){deferred.prompt();await deferred.userChoice;$("#install").hidden=true}};
-if("serviceWorker"in navigator)navigator.serviceWorker.register("/sw.js");
+if("serviceWorker"in navigator){let reloaded=false;navigator.serviceWorker.addEventListener("controllerchange",()=>{if(!reloaded){reloaded=true;location.reload()}});navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"}).then(r=>r.update()).catch(()=>{})}
 boot().catch(e=>$("#app").textContent="Gagal memuat: "+e.message);
 </script></body></html>
